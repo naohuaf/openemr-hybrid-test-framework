@@ -1,0 +1,134 @@
+name: OpenEMR Hybrid Automation CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Test layer to run"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - smoke
+          - api
+          - e2e
+      workers:
+        description: "pytest-xdist worker count"
+        required: true
+        default: "4"
+        type: string
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  hybrid-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      OPENEMR_HTTP_PORT: "8300"
+      OPENEMR_HTTPS_PORT: "9300"
+      OPENEMR_BASE_URL: "http://localhost:8300"
+      OPENEMR_HTTPS_URL: "https://localhost:9300"
+      OPENEMR_SITE: "default"
+      OPENEMR_ADMIN_USER: "admin"
+      OPENEMR_ADMIN_PASS: "pass"
+      OPENEMR_VERIFY_SSL: "false"
+      OPENEMR_FACILITY_ID: "3"
+      OPENEMR_FACILITY_NAME: "Your Clinic Name Here"
+      DB_HOST: "127.0.0.1"
+      DB_PORT: "3307"
+      DB_NAME: "openemr"
+      DB_USER: "openemr"
+      DB_PASSWORD: "openemr"
+      MYSQL_ROOT_PASSWORD: "root"
+      OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      OPENAI_MODEL: ${{ vars.OPENAI_MODEL || 'deepseek-chat' }}
+      WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Python dependencies & Playwright Chromium
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          playwright install --with-deps chromium
+
+      - name: Prepare .env and start OpenEMR + MariaDB containers
+        run: |
+          cp .env.example .env
+          docker compose up -d
+
+      - name: Wait for readiness and bootstrap OpenEMR REST API / OAuth2
+        run: |
+          python scripts/init_openemr_api.py
+          python scripts/verify_phase1.py
+
+      - name: Run Smoke Suite
+        if: ${{ inputs.suite == 'smoke' }}
+        run: |
+          pytest -m smoke -n ${{ inputs.workers || '4' }} --reruns 1 --reruns-delay 1 --clean-alluredir
+
+      - name: Run API Suite
+        if: ${{ inputs.suite == 'api' }}
+        run: |
+          pytest -m api -n ${{ inputs.workers || '4' }} --reruns 1 --reruns-delay 1 --clean-alluredir
+
+      - name: Run E2E Suite
+        if: ${{ inputs.suite == 'e2e' }}
+        run: |
+          pytest -m e2e -n ${{ inputs.workers || '4' }} --reruns 1 --reruns-delay 1 --clean-alluredir
+
+      - name: Run Full Hybrid Suite (API + E2E + Fault Injection)
+        if: ${{ inputs.suite == '' || inputs.suite == 'all' }}
+        run: |
+          pytest -n ${{ inputs.workers || '4' }} --reruns 1 --reruns-delay 1 --clean-alluredir
+
+      - name: Run Optional AI Failure Triage
+        if: always()
+        run: python scripts/ai_triage.py
+
+      - name: Install Allure CLI and Generate Report
+        if: always()
+        run: |
+          ALLURE_VER="2.32.2"
+          curl -fsSL "https://github.com/allure-framework/allure2/releases/download/${ALLURE_VER}/allure-${ALLURE_VER}.tgz" -o /tmp/allure.tgz
+          tar -xzf /tmp/allure.tgz -C /opt/
+          /opt/allure-${ALLURE_VER}/bin/allure generate allure-results --clean -o allure-report
+
+      - name: Upload Allure Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-report-${{ github.run_number }}
+          if-no-files-found: warn
+          path: |
+            allure-report/
+            allure-results/
+            traces/
+            screenshots/
+          retention-days: 14
+
+      - name: Send Feishu / DingTalk Notification
+        if: always()
+        run: python scripts/notify_webhook.py
+
+      - name: Tear down Docker containers
+        if: always()
+        run: docker compose down -v

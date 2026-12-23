@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pip-cache/
+.pytest_cache/
+
+# Local Playwright & IDE
+.browsers/
+.idea/
+.vscode/
+
+# Secrets & local overrides
+.env
+.env.local
+
+# Test artifacts
+report.html
+assets/
+screenshots/
+traces/
+allure-results/
+allure-report/
+storage_state/

@@ -1,0 +1,56 @@
+services:
+  mysql:
+    image: mariadb:10.11
+    container_name: openemr-mysql
+    restart: unless-stopped
+    command:
+      - mysqld
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      MYSQL_DATABASE: ${DB_NAME:-openemr}
+      MYSQL_USER: ${DB_USER:-openemr}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-openemr}
+    ports:
+      - "${DB_PORT:-3307}:3306"
+    volumes:
+      - openemr_db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  openemr:
+    image: openemr/openemr:7.0.2
+    container_name: openemr-web
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "${OPENEMR_HTTP_PORT:-8300}:80"
+      - "${OPENEMR_HTTPS_PORT:-9300}:443"
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_ROOT_PASS: ${MYSQL_ROOT_PASSWORD:-root}
+      MYSQL_USER: ${DB_USER:-openemr}
+      MYSQL_PASS: ${DB_PASSWORD:-openemr}
+      OE_USER: ${OPENEMR_ADMIN_USER:-admin}
+      OE_PASS: ${OPENEMR_ADMIN_PASS:-pass}
+    volumes:
+      - openemr_logs:/var/log
+      - openemr_sites:/var/www/localhost/htdocs/openemr/sites
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/interface/login/login.php?site=default >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+
+volumes:
+  openemr_db_data:
+  openemr_logs:
+  openemr_sites:

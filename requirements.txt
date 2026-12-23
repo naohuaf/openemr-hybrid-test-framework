@@ -1,0 +1,10 @@
+playwright>=1.50,<2
+pytest>=8,<10
+pytest-playwright>=0.7,<1
+pytest-xdist>=3.6,<4
+pytest-rerunfailures>=14,<17
+allure-pytest>=2.13,<3
+requests>=2.32,<3
+pymysql>=1.1,<2
+cryptography>=44,<47
+python-dotenv>=1.0,<2
